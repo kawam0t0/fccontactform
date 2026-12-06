@@ -90,28 +90,80 @@ function getTransporter() {
 }
 
 // ---------------------------------------------------------------------------
-// メール本文
+// メール本文 — 出店希望エリアごとに案内文を切り替え
 // ---------------------------------------------------------------------------
 
-function buildHtml(data: Record<string, string>): string {
-  // 「資料を詳しく見て検討したい」のみかどうか判定
-  const steps = data.steps ?? ""
-  const MATERIAL_ONLY = "資料を詳しく見て検討したい"
-  const isMaterialOnly =
-    steps.trim() === MATERIAL_ONLY ||
-    (steps.includes(MATERIAL_ONLY) && steps.replace(MATERIAL_ONLY, "").replace(/[、,，\s]/g, "") === "")
+const BUSINESS_GUIDE_URL = "https://drive.google.com/file/d/1quOKDUQgiQy-rCnWHqp-mdpparbJhRAl/view?usp=sharing"
+const INFO_ADDRESS = "info@splashbrothers.co.jp"
+const ARATEC_ADDRESS = "office@aratec-kgs.com" // 九州エリアフランチャイザー（アラテック社）窓口
 
-  const bodyText = isMaterialOnly
-    ? `この度はスプラッシュンゴーのフランチャイズ加盟にご興味をお持ちいただき、<br>
-              誠にありがとうございます。<br><br>
-              ご請求いただいた事業説明資料を本メールに添付しております。<br>
-              （添付が開けない場合は、下記リンクからもご確認いただけます）<br>
-              ご不明な点がございましたら、お気軽にお問い合わせください。`
-    : `この度はスプラッシュンゴーのフランチャイズ加盟にご興味をお持ちいただき、<br>
-              誠にありがとうございます。<br><br>
-              事業説明資料を本メールに添付しておりますので、ぜひご覧ください。<br>
-              お問い合わせ内容を確認のうえ、担当者よりあらためてご連絡いたします。<br>
-              今しばらくお待ちくださいますよう、よろしくお願い申し上げます。`
+const COLD_PREFECTURES = [
+  "北海道", "青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県",
+  "新潟県", "長野県", "富山県", "石川県", "福井県",
+]
+// 九州エリア（メール文面の切り替えと、九州グループへのChat追加通知の両方で使用）
+const KYUSHU_PREFECTURES = ["福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県"]
+
+type AreaType = "normal" | "cold" | "kyushu" | "okinawa"
+
+function classifyArea(area: string | undefined): AreaType {
+  if (!area) return "normal"
+  if (COLD_PREFECTURES.includes(area)) return "cold"
+  if (KYUSHU_PREFECTURES.includes(area)) return "kyushu"
+  if (area === "沖縄県") return "okinawa"
+  return "normal"
+}
+
+// エリア別の案内文（プレーンテキスト。HTML では改行を <br> に変換して使う）
+function areaGuidance(areaType: AreaType, area: string | undefined): string {
+  switch (areaType) {
+    case "cold":
+      return [
+        "寒冷地および豪雪エリアでの出店につきましては、候補地に応じて冬季の積雪や低温への対策を検討する必要がございます。",
+        "これらの地域では、現在、弊社として運営実績がなく、配管・設備や場内の凍結対策、積雪対策などにより、資料に記載の費用に加えて追加費用が発生する可能性がございます。",
+        "ただし、具体的にどのような対策が必要となるか、また、どの程度の追加費用がかかるかについては、現時点では明確にお伝えできない状況です。出店の可否についても、現段階で確約することはできません。",
+        "上記をご理解いただいたうえで、店舗・現地見学やオンライン面談をご希望の場合は、本メールへの返信にてお知らせください。ご希望の出店エリアの担当者より、ご連絡いたします。",
+      ].join("\n")
+    case "kyushu":
+      return [
+        `九州エリアにつきましては、エリアフランチャイザーであるアラテック社より、ご返信・ご案内をさせていただきます。本メールのCCに、同社の窓口（${ARATEC_ADDRESS}）を入れております。`,
+        "店舗・現地見学やオンライン面談をご希望の場合は、本メールに「全員に返信」にてお知らせください。アラテック社の担当者よりご返信いたします。",
+      ].join("\n")
+    case "okinawa":
+      return "沖縄エリアにつきましては、現在、エリアフランチャイズの候補者様がいらっしゃるため、具体的な出店のご相談は、しばらくお待ちいただくことになります。それでも、まずは事業説明だけオンラインでお聞きになりたい場合は、その旨を本メールへの返信にてお知らせください。"
+    default: {
+      const lines = [
+        "店舗・現地見学やオンライン面談をご希望の場合は、本メールへの返信にてお知らせください。ご希望の出店エリアの担当者より、ご案内いたします。",
+      ]
+      if (!area) {
+        lines.push("ご希望の出店エリア（都道府県・市区町村）を、本メールへの返信にてお知らせください。")
+      }
+      return lines.join("\n")
+    }
+  }
+}
+
+const SIGNATURE_LINES = [
+  "株式会社Splash Brothers",
+  "スプラッシュンゴー FC担当",
+  INFO_ADDRESS,
+]
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+}
+
+function nl2br(s: string): string {
+  return escapeHtml(s).replace(/\n/g, "<br>")
+}
+
+function buildHtml(data: Record<string, string>): string {
+  const areaType = classifyArea(data.area)
+  const guidance = areaGuidance(areaType, data.area)
 
   return `
 <!DOCTYPE html>
@@ -138,9 +190,12 @@ function buildHtml(data: Record<string, string>): string {
         <!-- body -->
         <tr>
           <td style="padding:40px;">
-            <p style="margin:0 0 16px;font-size:15px;font-weight:600;">${data.name} 様</p>
+            ${data.companyName ? `<p style="margin:0 0 4px;font-size:15px;font-weight:600;">${escapeHtml(data.companyName)}</p>` : ""}
+            <p style="margin:0 0 16px;font-size:15px;font-weight:600;">${escapeHtml(data.name)} 様</p>
             <p style="margin:0 0 24px;font-size:14px;line-height:1.9;">
-              ${bodyText}
+              スプラッシュンゴー FC担当です。<br>
+              このたびは、スプラッシュンゴーのフランチャイズについてお問い合わせいただき、誠にありがとうございます。<br>
+              まずは、下記より事業説明資料をご覧ください。
             </p>
 
             <!-- 資料リンク ボタン型 -->
@@ -150,17 +205,22 @@ function buildHtml(data: Record<string, string>): string {
                   <p style="margin:0 0 12px;font-size:11px;color:#6b7280;font-weight:600;letter-spacing:.1em;text-transform:uppercase;">
                     事業説明資料
                   </p>
-                  <a href="https://drive.google.com/file/d/10dU3Uns4yqzq71jeFZbZJfCyPzZVxcM6/view"
+                  <a href="${BUSINESS_GUIDE_URL}"
                      style="display:inline-block;background:#004d9c;color:#ffffff;font-size:14px;font-weight:700;
                             text-decoration:none;padding:12px 24px;border-radius:6px;letter-spacing:.03em;">
                     PDF資料はこちら &rarr;
                   </a>
                   <p style="margin:10px 0 0;font-size:12px;color:#6b7280;">
-                    スプラッシュンゴー事業説明資料
+                    スプラッシュンゴー 事業説明資料（PDF）
                   </p>
                 </td>
               </tr>
             </table>
+
+            <!-- エリア別案内 -->
+            <p style="margin:0 0 24px;font-size:14px;line-height:1.9;">
+              ${nl2br(guidance)}
+            </p>
 
             <!-- 受付内容 -->
             <p style="margin:28px 0 12px;font-size:11px;color:#004d9c;font-weight:700;letter-spacing:.15em;
@@ -170,52 +230,57 @@ function buildHtml(data: Record<string, string>): string {
             <table cellpadding="6" cellspacing="0" style="width:100%;font-size:13px;line-height:1.8;border-collapse:collapse;">
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;width:160px;vertical-align:top;padding:8px 4px;">お問い合わせ種別</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.type}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.type ?? "")}</td>
               </tr>
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">お名前</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.name}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.name)}</td>
               </tr>
               ${data.companyName ? `
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">貴社名</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.companyName}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.companyName)}</td>
               </tr>` : ""}
               ${data.department ? `
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">部署名・役職名</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.department}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.department)}</td>
               </tr>` : ""}
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">メールアドレス</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.email}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.email)}</td>
               </tr>
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">電話番号</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.phone}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.phone ?? "")}</td>
               </tr>
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">ご利用経験</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.experience}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.experience ?? "")}</td>
               </tr>
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">出店希望エリア</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.area}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.area ?? "")}</td>
               </tr>
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">土地の状況</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.landStatus}${data.tsubo ? `（${data.tsubo}坪）` : ""}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.landStatus ?? "")}${data.tsubo ? `（${escapeHtml(data.tsubo)}坪）` : ""}</td>
               </tr>
               <tr style="border-bottom:1px solid #f0f0f0;">
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">ご希望の検討ステップ</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.steps}</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.steps ?? "")}</td>
               </tr>
               ${data.message ? `
               <tr>
                 <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">ご質問・ご要望</td>
-                <td style="font-weight:600;padding:8px 4px;">${data.message}</td>
+                <td style="font-weight:600;padding:8px 4px;">${nl2br(data.message)}</td>
               </tr>` : ""}
             </table>
+
+            <!-- 署名 -->
+            <p style="margin:32px 0 0;font-size:13px;line-height:1.8;color:#374151;">
+              ${SIGNATURE_LINES.map(escapeHtml).join("<br>")}
+            </p>
           </td>
         </tr>
 
@@ -237,28 +302,20 @@ function buildHtml(data: Record<string, string>): string {
 }
 
 function buildText(data: Record<string, string>): string {
-  const steps = data.steps ?? ""
-  const MATERIAL_ONLY = "資料を詳しく見て検討したい"
-  const isMaterialOnly =
-    steps.trim() === MATERIAL_ONLY ||
-    (steps.includes(MATERIAL_ONLY) && steps.replace(MATERIAL_ONLY, "").replace(/[、,，\s]/g, "") === "")
-
-  const bodyText = isMaterialOnly
-    ? `ご請求いただいた事業説明資料を本メールに添付しております。\n（添付が開けない場合は、下記リンクからもご確認いただけます）\nご不明な点がございましたら、お気軽にお問い合わせください。`
-    : `事業説明資料を本メールに添付しておりますので、ぜひご覧ください。\nお問い合わせ内容を確認のうえ、担当者よりあらためてご連絡いたします。\n今しばらくお待ちくださいますよう、よろしくお願い申し上げます。`
+  const areaType = classifyArea(data.area)
+  const guidance = areaGuidance(areaType, data.area)
 
   return `
-${data.name} 様
+${data.companyName ? `${data.companyName}\n` : ""}${data.name} 様
 
-この度はスプラッシュンゴーのフランチャイズ加盟にご興味をお持ちいただき、
-誠にありがとうございます。
+スプラッシュンゴー FC担当です。
+このたびは、スプラッシュンゴーのフランチャイズについてお問い合わせいただき、誠にありがとうございます。
+まずは、下記より事業説明資料をご覧ください。
 
-${bodyText}
+スプラッシュンゴー 事業説明資料（PDF）
+${BUSINESS_GUIDE_URL}
 
-【事業説明資料】
-本メールに添付のPDFをご覧ください。
-（添付が開けない場合は下記リンクからもご確認いただけます）
-https://drive.google.com/file/d/10dU3Uns4yqzq71jeFZbZJfCyPzZVxcM6/view
+${guidance}
 
 ━━━━━━━━━━━━━━━━━━━━━━━
 【お問い合わせ受付内容】
@@ -272,20 +329,25 @@ ${data.companyName ? `貴社名           : ${data.companyName}\n` : ""}${data.d
 ご希望の検討ステップ : ${data.steps}
 ${data.message ? `ご質問・ご要望   : ${data.message}\n` : ""}
 ━━━━━━━━━━━━━━━━━━━━━━━
-SPLASH'N'GO! フランチャイズ加盟担当
+${SIGNATURE_LINES.join("\n")}
 `.trim()
 }
 
 async function sendReplyEmail(data: Record<string, string>) {
   const transporter = getTransporter()
-  const infoAddress = "info@splashbrothers.co.jp"
   const pdf = await loadBusinessGuide()
+  const areaType = classifyArea(data.area)
+
+  // 九州エリアはアラテック社窓口をCCに入れ、「全員に返信」で同社に届くようにする
+  const cc = areaType === "kyushu" ? [INFO_ADDRESS, ARATEC_ADDRESS] : undefined
+  const replyTo = areaType === "kyushu" ? [INFO_ADDRESS, ARATEC_ADDRESS] : INFO_ADDRESS
 
   await transporter.sendMail({
-    from: `"SPLASH'N'GO! フランチャイズ担当" <${infoAddress}>`,
-    replyTo: infoAddress,
+    from: `"スプラッシュンゴー FC担当" <${INFO_ADDRESS}>`,
+    replyTo,
     to: data.email,
-    subject: "【お問い合わせ受付】スプラッシュンゴー フランチャイズ加盟お問い合わせを受け付けました",
+    cc,
+    subject: "【スプラッシュンゴー】フランチャイズ資料のご案内",
     text: buildText(data),
     html: buildHtml(data),
     attachments: pdf
@@ -303,9 +365,6 @@ async function sendReplyEmail(data: Record<string, string>) {
 // ---------------------------------------------------------------------------
 // Google Chat notification
 // ---------------------------------------------------------------------------
-
-// 九州エリア（この都道府県が選択された場合は九州グループにも追加通知）
-const KYUSHU_PREFECTURES = ["福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県"]
 
 function buildChatText(data: Record<string, string>): string {
   return [
