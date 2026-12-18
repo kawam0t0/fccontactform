@@ -1,8 +1,24 @@
 import { NextRequest, NextResponse } from "next/server"
-import { google } from "googleapis"
-import nodemailer from "nodemailer"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
+import {
+  ARATEC_ADDRESS,
+  BUSINESS_GUIDE_URL,
+  INFO_ADDRESS,
+  KYUSHU_PREFECTURES,
+  REQUEST_KINDS,
+  SIGNATURE_LINES,
+  appendSheetRow,
+  classifyArea,
+  escapeHtml,
+  getTransporter,
+  nl2br,
+  nowJst,
+  postToGoogleChat,
+  requestUrl,
+  type AreaType,
+  type RequestKind,
+} from "@/lib/fc"
 
 // ---------------------------------------------------------------------------
 // 添付ファイル — 事業説明資料PDF（assets/ に同梱）
@@ -22,97 +38,33 @@ async function loadBusinessGuide(): Promise<Buffer | null> {
 }
 
 // ---------------------------------------------------------------------------
-// Google Sheets auth — サービスアカウント（Sheets のみ）
-// ---------------------------------------------------------------------------
-
-function getSheetsAuth() {
-  const raw = process.env.GOOGLE_SA_PRIVATE_KEY ?? ""
-  const privateKey = raw.replace(/\\n/g, "\n")
-
-  return new google.auth.JWT({
-    email: process.env.GOOGLE_SA_CLIENT_EMAIL,
-    key: privateKey,
-    scopes: ["https://www.googleapis.com/auth/spreadsheets"],
-  })
-}
-
-// ---------------------------------------------------------------------------
-// Sheets
+// Sheets — 問い合わせログ
 // ---------------------------------------------------------------------------
 
 async function appendToSheet(data: Record<string, string>) {
-  const auth = getSheetsAuth()
-  const sheets = google.sheets({ version: "v4", auth })
-  const sheetId = process.env.GOOGLE_SHEET_ID
   const sheetName = process.env.GOOGLE_SHEET_NAME ?? "contactform"
-
-  const now = new Date().toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })
-
-  const row = [
-    now,           // A: 受付日時
-    data.type,     // B: お問い合わせ種別
-    data.companyName ?? "",  // C: 貴社名
-    data.name,     // D: お名前
-    data.department ?? "",   // E: 部署名・役職名
-    data.email,    // F: メールアドレス
-    data.phone,    // G: 電話番号
-    data.companyUrl ?? "",   // H: 会社URL（新規追加）
-    data.experience,  // I: ご利用経験
-    data.area,        // J: 出店希望エリア
-    data.landStatus,  // K: 土地の所有状況
-    data.tsubo ?? "", // L: 坪数
-    data.steps,       // M: ご希望の検討ステップ
-    data.message ?? "", // N: ご質問・ご要望
-  ]
-
-  await sheets.spreadsheets.values.append({
-    spreadsheetId: sheetId,
-    range: `${sheetName}!A1`,
-    valueInputOption: "RAW",
-    requestBody: { values: [row] },
-  })
-}
-
-// ---------------------------------------------------------------------------
-// Nodemailer transporter — Gmail SMTP + アプリパスワード
-// ---------------------------------------------------------------------------
-
-function getTransporter() {
-  // SMTP認証には実アカウント（GMAIL_SMTP_USER）を使用
-  // 表示上の from は sendReplyEmail 内で info@ に設定
-  return nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      user: process.env.GMAIL_SMTP_USER,
-      pass: process.env.GMAIL_APP_PASSWORD,
-    },
-  })
+  await appendSheetRow(sheetName, [
+    nowJst(),                 // A: 受付日時
+    data.type,                // B: お問い合わせ種別
+    data.companyName ?? "",   // C: 貴社名
+    data.name,                // D: お名前
+    data.department ?? "",    // E: 部署名・役職名
+    data.email,               // F: メールアドレス
+    data.phone,               // G: 電話番号
+    data.companyUrl ?? "",    // H: 会社URL
+    data.experience,          // I: ご利用経験
+    data.area,                // J: 出店希望エリア
+    data.landStatus,          // K: 土地の所有状況
+    data.tsubo ?? "",         // L: 坪数
+    data.status ?? "",        // M: 現在のご検討状況（旧: 検討ステップ）
+    data.message ?? "",       // N: ご質問・ご要望
+  ])
 }
 
 // ---------------------------------------------------------------------------
 // メール本文 — 出店希望エリアごとに案内文を切り替え
 // ---------------------------------------------------------------------------
 
-const BUSINESS_GUIDE_URL = "https://drive.google.com/file/d/1quOKDUQgiQy-rCnWHqp-mdpparbJhRAl/view?usp=sharing"
-const INFO_ADDRESS = "info@splashbrothers.co.jp"
-const ARATEC_ADDRESS = "office@aratec-kgs.com" // 九州エリアフランチャイザー（アラテック社）窓口
-
-const COLD_PREFECTURES = [
-  "北海道", "青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県",
-  "新潟県", "長野県", "富山県", "石川県", "福井県",
-]
-// 九州エリア（メール文面の切り替えと、九州グループへのChat追加通知の両方で使用）
-const KYUSHU_PREFECTURES = ["福岡県", "佐賀県", "長崎県", "熊本県", "大分県", "宮崎県", "鹿児島県"]
-
-type AreaType = "normal" | "cold" | "kyushu" | "okinawa"
-
-function classifyArea(area: string | undefined): AreaType {
-  if (!area) return "normal"
-  if (COLD_PREFECTURES.includes(area)) return "cold"
-  if (KYUSHU_PREFECTURES.includes(area)) return "kyushu"
-  if (area === "沖縄県") return "okinawa"
-  return "normal"
-}
 
 // エリア別の案内文（プレーンテキスト。HTML では改行を <br> に変換して使う）
 function areaGuidance(areaType: AreaType, area: string | undefined): string {
@@ -143,22 +95,41 @@ function areaGuidance(areaType: AreaType, area: string | undefined): string {
   }
 }
 
-const SIGNATURE_LINES = [
-  "株式会社Splash Brothers",
-  "スプラッシュンゴー FC担当",
-  INFO_ADDRESS,
-]
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
+function requestProfile(data: Record<string, string>) {
+  return {
+    companyName: data.companyName ?? "",
+    name: data.name,
+    email: data.email,
+    phone: data.phone ?? "",
+    area: data.area ?? "",
+  }
 }
 
-function nl2br(s: string): string {
-  return escapeHtml(s).replace(/\n/g, "<br>")
+const REQUEST_BUTTON_LABELS: Record<RequestKind, string> = {
+  online: "オンラインでの事業説明を希望する",
+  visit: "対面での面談・店舗見学を希望する",
+  simulation: "出店候補地のシミュレーションを希望する",
+}
+
+function requestButtonsHtml(data: Record<string, string>): string {
+  const profile = requestProfile(data)
+  return (Object.keys(REQUEST_KINDS) as RequestKind[])
+    .map(
+      (kind) => `
+                  <a href="${requestUrl(profile, kind)}"
+                     style="display:block;background:#004d9c;color:#ffffff;font-size:14px;font-weight:700;text-align:center;
+                            text-decoration:none;padding:12px 16px;border-radius:6px;margin:0 0 10px;letter-spacing:.03em;">
+                    ${escapeHtml(REQUEST_BUTTON_LABELS[kind])} &rarr;
+                  </a>`,
+    )
+    .join("")
+}
+
+function requestLinksText(data: Record<string, string>): string {
+  const profile = requestProfile(data)
+  return (Object.keys(REQUEST_KINDS) as RequestKind[])
+    .map((kind) => `■ ${REQUEST_BUTTON_LABELS[kind]}\n${requestUrl(profile, kind)}`)
+    .join("\n")
 }
 
 function buildHtml(data: Record<string, string>): string {
@@ -222,6 +193,21 @@ function buildHtml(data: Record<string, string>): string {
               ${nl2br(guidance)}
             </p>
 
+            <!-- 次のステップ申込ボタン -->
+            <table cellpadding="0" cellspacing="0" style="margin:8px 0 28px;width:100%;">
+              <tr>
+                <td style="background:#eef1f8;border-radius:8px;padding:20px 24px;">
+                  <p style="margin:0 0 6px;font-size:11px;color:#6b7280;font-weight:600;letter-spacing:.1em;text-transform:uppercase;">
+                    次のステップのお申し込み
+                  </p>
+                  <p style="margin:0 0 14px;font-size:13px;line-height:1.8;color:#374151;">
+                    資料をご確認のうえ、ご希望の内容のボタンを押してください。お問い合わせ時の情報が引き継がれますので、再入力は不要です。
+                  </p>
+                  ${requestButtonsHtml(data)}
+                </td>
+              </tr>
+            </table>
+
             <!-- 受付内容 -->
             <p style="margin:28px 0 12px;font-size:11px;color:#004d9c;font-weight:700;letter-spacing:.15em;
                       text-transform:uppercase;border-bottom:2px solid #eef1f8;padding-bottom:8px;">
@@ -267,8 +253,8 @@ function buildHtml(data: Record<string, string>): string {
                 <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.landStatus ?? "")}${data.tsubo ? `（${escapeHtml(data.tsubo)}坪）` : ""}</td>
               </tr>
               <tr style="border-bottom:1px solid #f0f0f0;">
-                <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">ご希望の検討ステップ</td>
-                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.steps ?? "")}</td>
+                <td style="color:#6b7280;vertical-align:top;padding:8px 4px;">現在のご検討状況</td>
+                <td style="font-weight:600;padding:8px 4px;">${escapeHtml(data.status ?? "")}</td>
               </tr>
               ${data.message ? `
               <tr>
@@ -317,6 +303,10 @@ ${BUSINESS_GUIDE_URL}
 
 ${guidance}
 
+【次のステップのお申し込み】
+資料をご確認のうえ、ご希望の内容のURLを開いてください（お問い合わせ時の情報は引き継がれます）。
+${requestLinksText(data)}
+
 ━━━━━━━━━━━━━━━━━━━━━━━
 【お問い合わせ受付内容】
 お問い合わせ種別 : ${data.type}
@@ -326,7 +316,7 @@ ${data.companyName ? `貴社名           : ${data.companyName}\n` : ""}${data.d
 ご利用経験       : ${data.experience}
 出店希望エリア   : ${data.area}
 土地の状況       : ${data.landStatus}${data.tsubo ? `（${data.tsubo}坪）` : ""}
-ご希望の検討ステップ : ${data.steps}
+現在のご検討状況 : ${data.status}
 ${data.message ? `ご質問・ご要望   : ${data.message}\n` : ""}
 ━━━━━━━━━━━━━━━━━━━━━━━
 ${SIGNATURE_LINES.join("\n")}
@@ -376,21 +366,8 @@ function buildChatText(data: Record<string, string>): string {
     `電話番号: ${data.phone}`,
     data.companyUrl ? `会社URL: ${data.companyUrl}` : null,
     `出店希望エリア: ${data.area}`,
-    `ご希望の検討ステップ: ${data.steps}`,
+    `現在のご検討状況: ${data.status}`,
   ].filter(Boolean).join("\n")
-}
-
-async function postToGoogleChat(webhookUrl: string, text: string) {
-  const response = await fetch(webhookUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json; charset=UTF-8" },
-    body: JSON.stringify({ text }),
-  })
-
-  if (!response.ok) {
-    const detail = await response.text()
-    throw new Error(`Google Chat notification failed (${response.status}): ${detail}`)
-  }
 }
 
 async function notifyGoogleChat(data: Record<string, string>) {

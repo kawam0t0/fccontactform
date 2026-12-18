@@ -15,14 +15,13 @@ const PREFECTURES = [
 const BRAND = "#004d9c"
 const BRAND_LIGHT = "#e8eef8"
 
-// 「資料を詳しく見て検討したい」は常に選択済みで外せない
-const FIXED_STEP = "資料を詳しく見て検討したい"
-
-const STEP_OPTIONS = [
-  FIXED_STEP,
-  "オンライン（Zoom等）での説明を希望",
-  "対面での面談・店舗見学を希望",
-  "具体的土地のシミュレーション相談",
+// 現在のご検討状況（単一選択・必須）
+const STATUS_OPTIONS = [
+  "まずは情報収集をしたい",
+  "新規事業として具体的に検討している",
+  "出店候補地があり、事業性を検討したい",
+  "早期の出店を検討している",
+  "その他",
 ]
 
 type ContactType = "法人" | "個人" | ""
@@ -46,18 +45,10 @@ export default function FranchiseForm() {
   const [area, setArea] = useState("")
   const [landStatus, setLandStatus] = useState<LandStatus>("")
   const [tsubo, setTsubo] = useState("")
-  // 「資料を詳しく見て検討したい」は初期選択 & 外せない
-  const [steps, setSteps] = useState<string[]>([FIXED_STEP])
+  const [status, setStatus] = useState("")
   const [message, setMessage] = useState("")
   const [agreed, setAgreed] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
-
-  const toggleStep = (step: string) => {
-    if (step === FIXED_STEP) return // 外せない
-    setSteps((prev) =>
-      prev.includes(step) ? prev.filter((s) => s !== step) : [...prev, step]
-    )
-  }
 
   const isCorporate = contactType === "法人"
   const needsTsubo = landStatus === "所有している" || landStatus === "候補地あり"
@@ -76,6 +67,7 @@ export default function FranchiseForm() {
     if (!area) e.area = "出店希望エリアを選択してください"
     if (!landStatus) e.landStatus = "土地の所有状況を選択してください"
     if (needsTsubo && !tsubo.trim()) e.tsubo = "坪数を入力してください"
+    if (!status) e.status = "現在のご検討状況を選択してください"
     if (!agreed) e.agreed = "同意事項にチェックしてください"
     return e
   }
@@ -113,7 +105,7 @@ export default function FranchiseForm() {
         area,
         landStatus,
         tsubo,
-        steps: steps.join("、"),
+        status,
         message,
       }
       const res = await fetch("/api/submit", {
@@ -183,7 +175,7 @@ export default function FranchiseForm() {
         label: "土地の所有状況",
         value: needsTsubo ? `${landStatus}（${tsubo}坪）` : landStatus,
       },
-      { label: "ご希望の検討ステップ", value: steps.join("、") },
+      { label: "現在のご検討状況", value: status },
       { label: "ご質問・ご要望", value: message || "—" },
     ]
 
@@ -525,26 +517,32 @@ export default function FranchiseForm() {
             <SectionHeader index={3} title="ご希望・ご意見" />
             <div className="px-6 md:px-10 py-8 flex flex-col gap-8">
 
-              {/* ご希望の検討ステップ */}
-              <Field id="steps" label="ご希望の検討ステップ" required error={errors.steps}>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-1">
-                  {STEP_OPTIONS.map((opt) => {
-                    const isFixed = opt === FIXED_STEP
-                    return (
-                      <CheckTile
-                        key={opt}
-                        label={opt}
-                        checked={steps.includes(opt)}
-                        onChange={() => {
-                          toggleStep(opt)
-                          setErrors((e) => ({ ...e, steps: "" }))
-                        }}
-                        locked={isFixed}
-                      />
-                    )
-                  })}
+              {/* 現在のご検討状況 */}
+              <Field id="status" label="現在のご検討状況をお聞かせください" required error={errors.status}>
+                <div className="flex flex-col gap-2.5 mt-1">
+                  {STATUS_OPTIONS.map((opt) => (
+                    <PillRadio
+                      key={opt}
+                      label={opt}
+                      checked={status === opt}
+                      onChange={() => {
+                        setStatus(opt)
+                        setErrors((e) => ({ ...e, status: "" }))
+                      }}
+                      block
+                    />
+                  ))}
                 </div>
               </Field>
+
+              {/* 案内文 */}
+              <div
+                className="rounded-xl px-5 py-4 text-sm leading-relaxed text-[#1f2937]"
+                style={{ background: BRAND_LIGHT }}
+              >
+                お問い合わせいただいた皆様に、初期投資額や収益モデルなどを記載した事業説明資料をお送りいたします。<br />
+                資料をご確認いただいた後、オンラインでのご説明や店舗見学、個別の出店相談を承ります。
+              </div>
 
               {/* ご質問・ご要望 */}
               <Field id="message" label="ご質問・ご要望">
@@ -769,58 +767,6 @@ function PillRadio({
     >
       <input type="radio" className="sr-only" checked={checked} onChange={onChange} readOnly />
       {label}
-    </label>
-  )
-}
-
-function CheckTile({
-  label,
-  checked,
-  onChange,
-  locked,
-}: {
-  label: string
-  checked: boolean
-  onChange: () => void
-  locked?: boolean
-}) {
-  return (
-    <label
-      className={`flex items-start gap-3 rounded-xl border p-3.5 transition-all duration-150 select-none text-sm leading-snug${locked ? " cursor-default" : " cursor-pointer"}`}
-      style={{
-        borderColor: checked ? BRAND : "#e5e7eb",
-        background: checked ? "#e8eef8" : "white",
-        color: "#111827",
-      }}
-    >
-      <span
-        className="mt-0.5 w-4 h-4 rounded flex items-center justify-center shrink-0 border-2 transition-all"
-        style={{
-          borderColor: checked ? BRAND : "#d1d5db",
-          background: checked ? BRAND : "transparent",
-        }}
-      >
-        {checked && (
-          <svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="2 6 5 9 10 3" />
-          </svg>
-        )}
-      </span>
-      <input
-        type="checkbox"
-        className="sr-only"
-        checked={checked}
-        onChange={locked ? undefined : onChange}
-        readOnly={locked}
-      />
-      <span>
-        {label}
-        {locked && (
-          <span className="ml-2 text-[9px] font-bold px-1.5 py-0.5 rounded text-white align-middle" style={{ background: BRAND }}>
-            必須選択
-          </span>
-        )}
-      </span>
     </label>
   )
 }
