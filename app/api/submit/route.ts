@@ -328,9 +328,10 @@ async function sendReplyEmail(data: Record<string, string>) {
   const pdf = await loadBusinessGuide()
   const areaType = classifyArea(data.area)
 
-  // 九州エリアはアラテック社窓口をCCに入れ、「全員に返信」で同社に届くようにする
-  const cc = areaType === "kyushu" ? [INFO_ADDRESS, ARATEC_ADDRESS] : undefined
-  const replyTo = areaType === "kyushu" ? [INFO_ADDRESS, ARATEC_ADDRESS] : INFO_ADDRESS
+  // 常に info@ をCCに入れて社内で共有できるようにする。
+  // 九州エリアはさらにアラテック社窓口もCCに入れ、「全員に返信」で同社に届くようにする
+  const cc = areaType === "kyushu" ? [INFO_ADDRESS, ARATEC_ADDRESS] : [INFO_ADDRESS]
+  const replyTo = cc
 
   await transporter.sendMail({
     from: `"スプラッシュンゴー FC担当" <${INFO_ADDRESS}>`,
